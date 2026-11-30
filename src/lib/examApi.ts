@@ -46,7 +46,21 @@ export async function apiRequest<T>(
   }
 
   const response = await fetch(getApiUrl(path), { ...init, headers, credentials: "include" });
-  const payload = (await response.json().catch(() => ({}))) as T & ApiErrorPayload;
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.toLowerCase().includes("json")) {
+    if (!response.ok) {
+      throw new Error(`Request failed (${response.status}).`);
+    }
+    throw new Error("The API returned a non-JSON response. Check VITE_API_BASE_URL on the Static Site.");
+  }
+
+  let payload: T & ApiErrorPayload;
+  try {
+    payload = await response.json() as T & ApiErrorPayload;
+  } catch {
+    throw new Error("The API returned invalid JSON.");
+  }
+
   if (!response.ok) {
     throw new Error(payload.error || `Request failed (${response.status}).`);
   }
