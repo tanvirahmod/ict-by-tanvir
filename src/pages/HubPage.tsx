@@ -80,7 +80,7 @@ export default function HubPage() {
     <div className="ict-hub min-h-screen bg-white text-[#080808]">
       <header className="ict-hub-header sticky top-0 z-30 border-b border-black/10 bg-white/90 backdrop-blur-xl">
         <div className="mx-auto flex h-[72px] max-w-6xl items-center justify-between px-5 sm:px-8">
-          <Link to="/ict-apps" className="ict-hub-brand" aria-label={`${site.name} ICT tools home`}>
+          <Link to="/" className="ict-hub-brand" aria-label={`${site.name} homepage`}>
             <span className="ict-hub-mark">t.</span>
             <span>
               <strong>{site.name}</strong>
