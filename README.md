@@ -18,17 +18,32 @@ npm test
 
 ## Deploy to Render
 
-This app runs as one Render **Web Service**: Express serves both the built Vite app and the `/api` endpoints. The root `render.yaml` configures the Node runtime, production build, start command, and `/health` check.
+The frontend is a Render **Static Site** and the Express API is a separate Render **Web Service**. The frontend calls the API using `VITE_API_BASE_URL`; the API only allows browser requests from the configured `FRONTEND_ORIGIN`. The root `render.yaml` defines both services.
 
-1. Push the repository to GitHub and create a Render Blueprint from it, or create a Node Web Service using the commands in `render.yaml`.
-2. Set these environment variables in Render. The Blueprint prompts for values marked `sync: false`:
-   - `DATABASE_URL` — the PostgreSQL connection string for your Neon database. Use the connection string supplied by Neon and keep it private.
-   - `ADMIN_ID` and `ADMIN_PASSWORD` — your chosen admin login credentials.
-   - `ADMIN_SESSION_SECRET` — a long, unique random secret used to sign admin sessions and quiz attempts. Do not reuse the admin password.
-3. Before opening the app to users, apply [`db/schema.sql`](./db/schema.sql) to the Neon database using the Neon SQL Editor. Alternatively, run `npm run db:migrate` from a Render Shell if your service plan provides one. The migration is safe to rerun because the schema uses `IF NOT EXISTS`.
-4. Confirm the deployment’s `/health` check passes, then test the homepage, `/ict-apps`, `/number-addition`, `/number-subtraction`, `/converter`, quiz API, and admin login.
+### Create the API Web Service
 
-`npm start` and `npm run db:migrate` also load `.env.local` when it exists for local use, but do not require that file in production. Never commit `.env.local` or put production credentials in `render.yaml`.
+1. In Render, choose **New → Web Service** and connect this GitHub repository on the `master` branch.
+2. Set the build command to `npm ci`, the start command to `npm start`, and the health check path to `/health`.
+3. Add these environment variables:
+   - `DATABASE_URL` — the Neon PostgreSQL connection string; keep it private.
+   - `ADMIN_ID` and `ADMIN_PASSWORD` — credentials for the website's admin login.
+   - `ADMIN_SESSION_SECRET` — a long, unique random secret; do not reuse the admin password.
+   - `FRONTEND_ORIGIN` — the exact Static Site origin, such as `https://ict-by-tanvir.onrender.com`, with no trailing slash. Add it after creating the Static Site.
+4. Deploy and copy the API service's public URL, for example `https://ict-by-tanvir-api.onrender.com`.
+
+### Create the Static Site
+
+1. In Render, choose **New → Static Site** and connect the same repository on the `master` branch.
+2. Set the build command to `npm ci && npm run build` and the publish directory to `dist`.
+3. Add the build environment variable `VITE_API_BASE_URL` with the API service's public origin, for example `https://ict-by-tanvir-api.onrender.com` (no trailing slash).
+4. Add a rewrite rule: source `/*`, destination `/index.html`, action **Rewrite**. This makes direct links such as `/test` and `/converter` load the app.
+5. Deploy. Copy the Static Site's public origin and add it as `FRONTEND_ORIGIN` in the API Web Service environment settings, then redeploy the API.
+
+The Blueprint in `render.yaml` can create both services instead; provide the API URL for `VITE_API_BASE_URL` and the Static Site URL for `FRONTEND_ORIGIN` when prompted.
+
+Before opening database-backed features to users, ensure [`db/schema.sql`](./db/schema.sql) has been applied to the Neon database referenced by `DATABASE_URL`. This project's migration was applied to the database in the local `.env.local`; use that same Neon connection string in Render if you want to use that database.
+
+`npm start` and `npm run db:migrate` load `.env.local` when it exists for local use, but do not require that file in production. Never commit `.env.local` or put production credentials in `render.yaml`. The `VITE_API_BASE_URL` is a public URL, not a secret.
 
 ## Features
 

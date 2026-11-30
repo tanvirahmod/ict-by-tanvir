@@ -1,0 +1,30 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiRequest, getApiUrl } from "./examApi";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("exam API URL", () => {
+  it("uses the relative API path when no API origin is configured", () => {
+    expect(getApiUrl("/api/batches", "")).toBe("/api/batches");
+  });
+
+  it("joins the API origin and path without duplicate slashes", () => {
+    expect(getApiUrl("/api/batches", "https://api.example.com/")).toBe("https://api.example.com/api/batches");
+  });
+
+  it("includes the admin session cookie on cross-origin API requests", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ authenticated: false }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await apiRequest("/api/admin/session");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/admin/session",
+      expect.objectContaining({ credentials: "include" }),
+    );
+  });
+});

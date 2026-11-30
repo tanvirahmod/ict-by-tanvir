@@ -1,6 +1,4 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
 import express from "express";
 import pg from "pg";
 import { CHAPTERS } from "../shared/chapters.mjs";
@@ -18,13 +16,56 @@ const sessionCookie = "exam_admin";
 const sessionDurationSeconds = 7 * 24 * 60 * 60;
 const questionsPerTest = 25;
 const adminFailures = new Map();
+const allowedFrontendOrigins = new Set(
+  (process.env.FRONTEND_ORIGIN ?? "http://localhost:5173,http://127.0.0.1:5173")
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
+    .filter(Boolean),
+);
 
 app.set("trust proxy", 1);
+app.use((request, response, next) => {
+  const origin = request.get("Origin");
+  if (!origin) {
+    if (request.method === "OPTIONS") {
+      response.sendStatus(204);
+      return;
+    }
+    next();
+    return;
+  }
+
+  if (!allowedFrontendOrigins.has(origin)) {
+    response.status(403).json({ error: "This website is not allowed to access the API." });
+    return;
+  }
+
+  response.vary("Origin");
+  response.set("Access-Control-Allow-Origin", origin);
+  response.set("Access-Control-Allow-Credentials", "true");
+  response.set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+  response.set("Access-Control-Allow-Headers", "Content-Type");
+  if (request.method === "OPTIONS") {
+    response.sendStatus(204);
+    return;
+  }
+  next();
+});
 app.use(express.json({ limit: "2mb" }));
 
 app.get("/health", (_request, response) => {
   response.json({ status: "ok" });
 });
+
+function getSessionCookieOptions(request) {
+  const secure = request.secure || !["localhost", "127.0.0.1", "::1"].includes(request.hostname);
+  return {
+    httpOnly: true,
+    sameSite: secure ? "none" : "lax",
+    secure,
+    path: "/",
+  };
+}
 
 function isUuid(value) {
   return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -326,17 +367,14 @@ app.post("/api/admin/login", async (request, response) => {
   adminFailures.delete(ip);
   const expiry = Math.floor(Date.now() / 1000) + sessionDurationSeconds;
   response.cookie(sessionCookie, `${expiry}.${signSession(expiry)}`, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: request.secure || !["localhost", "127.0.0.1", "::1"].includes(request.hostname),
-    path: "/",
+    ...getSessionCookieOptions(request),
     maxAge: sessionDurationSeconds * 1000,
   });
   response.json({ authenticated: true });
 });
 
-app.post("/api/admin/logout", (_request, response) => {
-  response.clearCookie(sessionCookie, { httpOnly: true, sameSite: "lax", path: "/" });
+app.post("/api/admin/logout", (request, response) => {
+  response.clearCookie(sessionCookie, getSessionCookieOptions(request));
   response.json({ authenticated: false });
 });
 
@@ -510,12 +548,6 @@ app.delete("/api/admin/batches/:id", requireAdmin, async (request, response) => 
 app.use("/api", (_request, response) => {
   response.status(404).json({ error: "API route not found." });
 });
-
-const distDirectory = resolve("dist");
-if (existsSync(resolve(distDirectory, "index.html"))) {
-  app.use(express.static(distDirectory));
-  app.get(/.*/, (_request, response) => response.sendFile(resolve(distDirectory, "index.html")));
-}
 
 app.use((error, _request, response, _next) => {
   console.error("Request failed:", error.message);

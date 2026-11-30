@@ -30,6 +30,12 @@ export interface ApiErrorPayload {
   error?: string;
 }
 
+export function getApiUrl(path: string, baseUrl = import.meta.env.VITE_API_BASE_URL) {
+  const normalizedBaseUrl = baseUrl?.replace(/\/+$/, "");
+  if (!normalizedBaseUrl) return path;
+  return `${normalizedBaseUrl}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
 export async function apiRequest<T>(
   path: string,
   init: RequestInit = {},
@@ -39,7 +45,7 @@ export async function apiRequest<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(path, { ...init, headers, credentials: "same-origin" });
+  const response = await fetch(getApiUrl(path), { ...init, headers, credentials: "include" });
   const payload = (await response.json().catch(() => ({}))) as T & ApiErrorPayload;
   if (!response.ok) {
     throw new Error(payload.error || `Request failed (${response.status}).`);

@@ -1,8 +1,9 @@
 services:
   - type: web
-    name: ict-logic-gate
+    name: ict-by-tanvir-api
     runtime: node
-    buildCommand: npm ci && npm run build
+    branch: master
+    buildCommand: npm ci
     startCommand: npm start
     healthCheckPath: /health
     envVars:
@@ -16,3 +17,18 @@ services:
         sync: false
       - key: ADMIN_SESSION_SECRET
         sync: false
+      - key: FRONTEND_ORIGIN
+        sync: false
+  - type: web
+    name: ict-by-tanvir-frontend
+    runtime: static
+    branch: master
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    envVars:
+      - key: VITE_API_BASE_URL
+        sync: false
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
