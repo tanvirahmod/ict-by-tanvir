@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.freebuff/
+screenshots/
+*.local
+.env
+.env.local
+.neon
+.DS_Store
