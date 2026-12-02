@@ -10,6 +10,7 @@ import {
   ChevronRight,
   CircleHelp,
   Clock3,
+  Download,
   FileJson2,
   GraduationCap,
   Hash,
@@ -19,6 +20,8 @@ import {
   LogOut,
   Medal,
   Plus,
+  Pencil,
+  Save,
   Shield,
   Trash2,
   Trophy,
@@ -29,10 +32,10 @@ import {
 import { MathText } from "../components/MathText";
 import NumberSystemConverter from "../components/NumberSystemConverter";
 import { navigate, usePathname } from "../lib/router";
-import { apiRequest, postJson, type Batch, type Question, type Student, type StudentQuestion } from "../lib/examApi";
+import { apiRequest, postJson, type Batch, type Chapter, type Question, type Student, type StudentQuestion } from "../lib/examApi";
+import { getUniqueStudentsByPhone } from "../lib/adminStudents";
 import { useT } from "../lib/copy";
 import { site } from "../site";
-import { CHAPTERS } from "../../shared/chapters.mjs";
 
 const TIME_LIMIT_SECONDS = 25 * 60;
 const ANSWER_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
@@ -66,6 +69,7 @@ interface AdminStudent extends Student {
   attempts: number;
   best_score: number | null;
   last_total: number | null;
+  last_attempt_at: string | null;
 }
 
 interface LeaderboardRow {
@@ -90,6 +94,14 @@ function classNames(...values: (string | false | null | undefined)[]) {
 
 function formatTime(seconds: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function formatDateTime(value: string | null) {
+  return value ? new Date(value).toLocaleString() : "—";
+}
+
+function getChapterName(chapters: Chapter[], number: number) {
+  return chapters.find((chapter) => chapter.number === number)?.name ?? `Chapter ${number}`;
 }
 
 function IconTile({ children, tone = "sky" }: { children: ReactNode; tone?: "sky" | "amber" | "dark" | "green" }) {
@@ -165,6 +177,8 @@ export default function ExamPage() {
   const t = useT();
   const pathname = usePathname();
   const [batches, setBatches] = useState<Batch[]>([]);
+  const [chapters, setChapters] = useState<Chapter[]>([]);
+  const [chapterError, setChapterError] = useState("");
   const [batchError, setBatchError] = useState("");
   const [quizSession, setQuizSession] = useState<QuizSession | null>(null);
   const [quizResult, setQuizResult] = useState<QuizResult | null>(null);
@@ -202,17 +216,28 @@ export default function ExamPage() {
     }
   }, [t.common.error]);
 
+  const refreshChapters = useCallback(async () => {
+    setChapterError("");
+    try {
+      const result = await apiRequest<{ chapters: Chapter[] }>("/api/chapters");
+      setChapters(result.chapters);
+    } catch (error) {
+      setChapterError(error instanceof Error ? error.message : t.common.error);
+    }
+  }, [t.common.error]);
+
   useEffect(() => {
     if (pathname === "/converter") {
       setCheckingSession(false);
       return;
     }
     void refreshBatches();
+    void refreshChapters();
     void apiRequest<{ authenticated: boolean }>("/api/admin/session")
       .then((result) => setAuthenticated(result.authenticated))
       .catch(() => setAuthenticated(false))
       .finally(() => setCheckingSession(false));
-  }, [pathname, refreshBatches]);
+  }, [pathname, refreshBatches, refreshChapters]);
 
   const startQuiz = useCallback(async (student: Student, chapter: number) => {
     setQuizError("");
@@ -373,8 +398,10 @@ export default function ExamPage() {
             registration={registration}
             setRegistration={setRegistration}
             batches={batches}
+            chapters={chapters}
             batchLoading={batchLoading}
             batchError={batchError}
+            chapterError={chapterError}
             error={registrationError}
             registering={registering}
             onSubmit={submitRegistration}
@@ -420,7 +447,7 @@ export default function ExamPage() {
             <button type="button" className={`${primaryButtonClass} mt-5`} onClick={() => navigate("/")}>{t.common.backHome}</button>
           </div>
         )}
-        {page === "leaderboard" && <LeaderboardScreen batches={batches} />}
+        {page === "leaderboard" && <LeaderboardScreen batches={batches} chapters={chapters} chapterError={chapterError} />}
         {page === "converter" && <NumberSystemConverter />}
         {page === "admin-login" && (
           <AdminLoginScreen
@@ -436,7 +463,10 @@ export default function ExamPage() {
             authenticated={authenticated}
             checkingSession={checkingSession}
             batches={batches}
+            chapters={chapters}
+            chapterError={chapterError}
             onBatchesChanged={refreshBatches}
+            onChaptersChanged={refreshChapters}
             onLogout={async () => {
               await apiRequest("/api/admin/logout", { method: "POST" });
               setAuthenticated(false);
@@ -569,8 +599,10 @@ function RegistrationScreen({
   registration,
   setRegistration,
   batches,
+  chapters,
   batchLoading,
   batchError,
+  chapterError,
   error,
   registering,
   onSubmit,
@@ -579,8 +611,10 @@ function RegistrationScreen({
   registration: { name: string; phone: string; college_name: string; roll_number: string; batch_id: string; chapter: string };
   setRegistration: React.Dispatch<React.SetStateAction<typeof registration>>;
   batches: Batch[];
+  chapters: Chapter[];
   batchLoading: boolean;
   batchError: string;
+  chapterError: string;
   error: string;
   registering: boolean;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
@@ -624,12 +658,12 @@ function RegistrationScreen({
             </span>
           </Field>
           <Field label={t.registration.chapter} icon={<BookOpen className="size-4" />}>
-            <select className={`${inputClass} appearance-none`} value={registration.chapter} onChange={(event) => update("chapter", event.target.value)}>
+            <select className={`${inputClass} appearance-none`} value={registration.chapter} onChange={(event) => update("chapter", event.target.value)} disabled={!chapters.length}>
               <option value="" disabled>{t.registration.chooseChapter}</option>
-              {CHAPTERS.map((chapter) => <option key={chapter} value={chapter}>Chapter {chapter}</option>)}
+              {chapters.map((chapter) => <option key={chapter.number} value={chapter.number}>{chapter.name}</option>)}
             </select>
           </Field>
-          {(error || batchError) && <Notice>{error || batchError}</Notice>}
+          {(error || batchError || chapterError) && <Notice>{error || batchError || chapterError}</Notice>}
           <button className={`${primaryButtonClass} w-full`} type="submit" disabled={registering || batchLoading}>
             {registering ? <><LoaderCircle className="size-4 animate-spin" />{t.registration.starting}</> : <>{t.registration.submit}<ArrowRight className="size-4" /></>}
           </button>
@@ -843,7 +877,15 @@ function ResultScreen({
   );
 }
 
-function LeaderboardScreen({ batches }: { batches: Batch[] }) {
+function LeaderboardScreen({
+  batches,
+  chapters,
+  chapterError,
+}: {
+  batches: Batch[];
+  chapters: Chapter[];
+  chapterError: string;
+}) {
   const t = useT();
   const [batchId, setBatchId] = useState("");
   const [chapter, setChapter] = useState("");
@@ -876,6 +918,7 @@ function LeaderboardScreen({ batches }: { batches: Batch[] }) {
   return (
     <section className="mx-auto max-w-4xl">
       <PageTitle icon={<Trophy className="size-9" />} title={t.leaderboard.title} description={t.leaderboard.description} tone="amber" />
+      {chapterError && <div className="mb-5"><Notice>{chapterError}</Notice></div>}
       <div className={`${cardClass} p-5 sm:p-6`}>
         <h2 className="font-bold text-slate-950">{t.leaderboard.filters}</h2>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -891,7 +934,7 @@ function LeaderboardScreen({ batches }: { batches: Batch[] }) {
             <select className={`${inputClass} appearance-none`} value={chapter} onChange={(event) => setChapter(event.target.value)}>
               <option value="">{t.leaderboard.selectChapter}</option>
               <option value="all">{t.leaderboard.allChapters}</option>
-              {CHAPTERS.map((item) => <option key={item} value={item}>Chapter {item}</option>)}
+              {chapters.map((item) => <option key={item.number} value={item.number}>{item.name}</option>)}
             </select>
           </label>
         </div>
@@ -984,20 +1027,26 @@ function AdminLoginScreen({ onSuccess, onBack }: { onSuccess: () => void; onBack
   );
 }
 
-type AdminTab = "questions" | "students" | "batches";
+type AdminTab = "questions" | "students" | "batches" | "chapters";
 type QuestionMode = "manual" | "import";
 
 function AdminPanel({
   authenticated,
   checkingSession,
   batches,
+  chapters,
+  chapterError,
   onBatchesChanged,
+  onChaptersChanged,
   onLogout,
 }: {
   authenticated: boolean;
   checkingSession: boolean;
   batches: Batch[];
+  chapters: Chapter[];
+  chapterError: string;
   onBatchesChanged: () => Promise<void>;
+  onChaptersChanged: () => Promise<void>;
   onLogout: () => Promise<void>;
 }) {
   const t = useT();
@@ -1012,6 +1061,8 @@ function AdminPanel({
   const [questionFilter, setQuestionFilter] = useState("all");
   const [studentBatchFilter, setStudentBatchFilter] = useState("all");
   const [studentChapterFilter, setStudentChapterFilter] = useState("all");
+  const [uniqueStudentsOnly, setUniqueStudentsOnly] = useState(false);
+  const [deletingStudentId, setDeletingStudentId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [questionText, setQuestionText] = useState("");
   const [options, setOptions] = useState(["", ""]);
@@ -1021,8 +1072,17 @@ function AdminPanel({
   const [importChapter, setImportChapter] = useState("each");
   const [newBatchName, setNewBatchName] = useState("");
   const [creatingBatch, setCreatingBatch] = useState(false);
+  const [newChapterName, setNewChapterName] = useState("");
+  const [editingChapter, setEditingChapter] = useState<number | null>(null);
+  const [editingChapterName, setEditingChapterName] = useState("");
+  const [savingChapter, setSavingChapter] = useState(false);
+  const [deletingChapter, setDeletingChapter] = useState<number | null>(null);
   const [adminQuestionCount, setAdminQuestionCount] = useState(0);
   const bannerTimer = useRef<number | null>(null);
+  const importSample = useMemo(
+    () => IMPORT_SAMPLE.replace('"chapter": 1', `"chapter": ${chapters[0]?.number ?? 1}`),
+    [chapters],
+  );
 
   const showBanner = useCallback((type: "success" | "error", message: string) => {
     setBanner({ type, message });
@@ -1088,12 +1148,22 @@ function AdminPanel({
     setPage(1);
   }, [questions]);
 
+  useEffect(() => {
+    if (chapters.length && !chapters.some((chapter) => String(chapter.number) === manualChapter)) {
+      setManualChapter(String(chapters[0].number));
+    }
+  }, [chapters, manualChapter]);
+
   const filteredQuestions = useMemo(
     () => questionFilter === "all" ? questions : questions.filter((question) => question.chapter === Number(questionFilter)),
     [questionFilter, questions],
   );
   const pageCount = Math.max(1, Math.ceil(filteredQuestions.length / 20));
   const displayedQuestions = filteredQuestions.slice((page - 1) * 20, page * 20);
+  const displayedStudents = useMemo(
+    () => uniqueStudentsOnly ? getUniqueStudentsByPhone(students) : students,
+    [students, uniqueStudentsOnly],
+  );
 
   useEffect(() => {
     setPage(1);
@@ -1165,8 +1235,8 @@ function AdminPanel({
         showBanner("error", t.admin.badShape);
         return;
       }
-      const chapter = importChapter === "each" ? Number(item.chapter ?? 1) : Number(importChapter);
-      if (!CHAPTERS.includes(chapter as (typeof CHAPTERS)[number])
+      const chapter = importChapter === "each" ? Number(item.chapter ?? chapters[0]?.number) : Number(importChapter);
+      if (!chapters.some((availableChapter) => availableChapter.number === chapter)
         || !item.question.trim()
         || item.options.some((option) => !(option as string).trim())
         || !Number.isInteger(item.correct_index)
@@ -1196,7 +1266,7 @@ function AdminPanel({
   };
 
   const deleteQuestion = async (question: AdminQuestion) => {
-    if (!window.confirm(`Delete this question from Chapter ${question.chapter}? This cannot be undone.`)) return;
+    if (!window.confirm(`Delete this question from ${getChapterName(chapters, question.chapter)}? This cannot be undone.`)) return;
     try {
       await apiRequest(`/api/admin/questions/${question.id}`, { method: "DELETE" });
       showBanner("success", "Question deleted.");
@@ -1209,7 +1279,9 @@ function AdminPanel({
   const deleteFilteredQuestions = async () => {
     const count = filteredQuestions.length;
     if (!count) return;
-    const scope = questionFilter === "all" ? "all questions" : `all ${count} questions in Chapter ${questionFilter}`;
+    const scope = questionFilter === "all"
+      ? "all questions"
+      : `all ${count} questions in ${getChapterName(chapters, Number(questionFilter))}`;
     if (!window.confirm(`Delete ${count} ${scope}? ${t.admin.deleteConfirm}`)) return;
     try {
       const query = questionFilter === "all" ? "" : `?chapter=${questionFilter}`;
@@ -1219,6 +1291,26 @@ function AdminPanel({
     } catch (error) {
       showBanner("error", error instanceof Error ? error.message : t.common.error);
     }
+  };
+
+  const exportFilteredQuestions = () => {
+    const exportData = filteredQuestions.map(({ question, options, correct_index, chapter }) => ({
+      question,
+      options,
+      correct_index,
+      chapter,
+    }));
+    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = questionFilter === "all"
+      ? "ict-questions-all.json"
+      : `ict-questions-chapter-${questionFilter}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
   };
 
   const addBatch = async (event: FormEvent<HTMLFormElement>) => {
@@ -1237,6 +1329,62 @@ function AdminPanel({
     }
   };
 
+  const addChapter = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!newChapterName.trim()) return;
+    setSavingChapter(true);
+    try {
+      const result = await postJson<{ chapter: Chapter }>("/api/admin/chapters", { name: newChapterName.trim() });
+      setNewChapterName("");
+      setManualChapter(String(result.chapter.number));
+      showBanner("success", "Chapter added.");
+      await onChaptersChanged();
+    } catch (error) {
+      showBanner("error", error instanceof Error ? error.message : t.common.error);
+    } finally {
+      setSavingChapter(false);
+    }
+  };
+
+  const renameChapter = async (event: FormEvent<HTMLFormElement>, chapter: Chapter) => {
+    event.preventDefault();
+    if (!editingChapterName.trim()) return;
+    setSavingChapter(true);
+    try {
+      await apiRequest(`/api/admin/chapters/${chapter.number}`, {
+        method: "PUT",
+        body: JSON.stringify({ name: editingChapterName.trim() }),
+      });
+      setEditingChapter(null);
+      setEditingChapterName("");
+      showBanner("success", "Chapter renamed.");
+      await onChaptersChanged();
+    } catch (error) {
+      showBanner("error", error instanceof Error ? error.message : t.common.error);
+    } finally {
+      setSavingChapter(false);
+    }
+  };
+
+  const deleteChapter = async (chapter: Chapter) => {
+    if (!window.confirm(`Delete "${chapter.name}"? Chapters with questions or quiz results cannot be deleted.`)) return;
+    setDeletingChapter(chapter.number);
+    try {
+      await apiRequest(`/api/admin/chapters/${chapter.number}`, { method: "DELETE" });
+      if (questionFilter === String(chapter.number)) setQuestionFilter("all");
+      if (studentChapterFilter === String(chapter.number)) setStudentChapterFilter("all");
+      if (manualChapter === String(chapter.number)) {
+        setManualChapter(String(chapters.find((item) => item.number !== chapter.number)?.number ?? ""));
+      }
+      showBanner("success", "Chapter deleted.");
+      await onChaptersChanged();
+    } catch (error) {
+      showBanner("error", error instanceof Error ? error.message : t.common.error);
+    } finally {
+      setDeletingChapter(null);
+    }
+  };
+
   const deleteBatch = async (batch: Batch) => {
     const message = `Delete batch "${batch.name}"? Students linked to it will keep their records but lose the batch association.`;
     if (!window.confirm(message)) return;
@@ -1249,10 +1397,25 @@ function AdminPanel({
     }
   };
 
+  const deleteStudent = async (student: AdminStudent) => {
+    if (!window.confirm(`${t.admin.deleteStudentConfirm}\n\n${student.name} · ${student.phone}`)) return;
+    setDeletingStudentId(student.id);
+    try {
+      await apiRequest(`/api/admin/students/${student.id}`, { method: "DELETE" });
+      showBanner("success", `${student.name} deleted.`);
+      await loadStudents();
+    } catch (error) {
+      showBanner("error", error instanceof Error ? error.message : t.common.error);
+    } finally {
+      setDeletingStudentId(null);
+    }
+  };
+
   const tabs: { id: AdminTab; label: string; icon: typeof BookOpen; count?: number }[] = [
     { id: "questions", label: t.admin.questions, icon: BookOpen, count: adminQuestionCount },
     { id: "students", label: `${t.admin.students} (${students.length})`, icon: UsersRound },
     { id: "batches", label: `${t.admin.batches} (${adminBatches.length})`, icon: GraduationCap },
+    { id: "chapters", label: `${t.admin.chapters} (${chapters.length})`, icon: BookOpen },
   ];
 
   return (
@@ -1266,6 +1429,7 @@ function AdminPanel({
       </div>
       {banner && <div className="mb-5"><Notice tone={banner.type}>{banner.message}</Notice></div>}
       {loadError && <div className="mb-5"><Notice>{loadError}</Notice></div>}
+      {chapterError && <div className="mb-5"><Notice>{chapterError}</Notice></div>}
       <div className="mb-5 flex gap-1 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1.5">
         {tabs.map(({ id, label, icon: Icon }) => (
           <button type="button" key={id} onClick={() => setTab(id)} className={classNames(
@@ -1312,11 +1476,11 @@ function AdminPanel({
                 <p className="text-xs text-slate-500">{t.admin.helper}</p>
                 <label className="block max-w-xs">
                   <span className="mb-2 block text-sm font-semibold text-slate-700">{t.admin.chapter}</span>
-                  <select className={`${inputClass} appearance-none`} value={manualChapter} onChange={(event) => setManualChapter(event.target.value)}>
-                    {CHAPTERS.map((chapter) => <option key={chapter} value={chapter}>Chapter {chapter}</option>)}
+                  <select className={`${inputClass} appearance-none`} value={manualChapter} onChange={(event) => setManualChapter(event.target.value)} disabled={!chapters.length}>
+                    {chapters.map((chapter) => <option key={chapter.number} value={chapter.number}>{chapter.name}</option>)}
                   </select>
                 </label>
-                <button type="submit" className={primaryButtonClass} disabled={busy}>{busy ? <><LoaderCircle className="size-4 animate-spin" />{t.admin.saving}</> : <><Plus className="size-4" />{t.admin.save}</>}</button>
+                <button type="submit" className={primaryButtonClass} disabled={busy || !chapters.length}>{busy ? <><LoaderCircle className="size-4 animate-spin" />{t.admin.saving}</> : <><Plus className="size-4" />{t.admin.save}</>}</button>
               </form>
             ) : (
               <div className="space-y-4">
@@ -1328,12 +1492,12 @@ function AdminPanel({
                   <span className="mb-2 block text-sm font-semibold text-slate-700">{t.admin.importChapter}</span>
                   <select className={`${inputClass} appearance-none`} value={importChapter} onChange={(event) => setImportChapter(event.target.value)}>
                     <option value="each">{t.admin.eachChapter}</option>
-                    {CHAPTERS.map((chapter) => <option key={chapter} value={chapter}>{t.admin.applyAll} — Chapter {chapter}</option>)}
+                    {chapters.map((chapter) => <option key={chapter.number} value={chapter.number}>{t.admin.applyAll} — {chapter.name}</option>)}
                   </select>
                 </label>
-                <pre className="overflow-x-auto rounded-xl bg-slate-950 p-4 font-mono text-xs leading-6 text-slate-100">{IMPORT_SAMPLE}</pre>
-                <textarea aria-label={t.admin.import} className={`${inputClass} min-h-48 resize-y font-mono text-xs leading-5`} value={importText} onChange={(event) => setImportText(event.target.value)} placeholder={IMPORT_SAMPLE} />
-                <button type="button" className={primaryButtonClass} disabled={busy || !importText.trim()} onClick={() => void importQuestions()}>
+                <pre className="overflow-x-auto rounded-xl bg-slate-950 p-4 font-mono text-xs leading-6 text-slate-100">{importSample}</pre>
+                <textarea aria-label={t.admin.import} className={`${inputClass} min-h-48 resize-y font-mono text-xs leading-5`} value={importText} onChange={(event) => setImportText(event.target.value)} placeholder={importSample} />
+                <button type="button" className={primaryButtonClass} disabled={busy || !chapters.length || !importText.trim()} onClick={() => void importQuestions()}>
                   {busy ? <><LoaderCircle className="size-4 animate-spin" />{t.admin.importing}</> : <><FileJson2 className="size-4" />{t.admin.importButton}</>}
                 </button>
               </div>
@@ -1343,13 +1507,16 @@ function AdminPanel({
           <div className={`${cardClass} overflow-hidden`}>
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-4 sm:px-6">
               <h2 className="font-bold text-slate-950">{t.admin.existing} ({filteredQuestions.length})</h2>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <select aria-label="Filter by chapter" className={`${inputClass} min-h-10 w-auto py-2`} value={questionFilter} onChange={(event) => setQuestionFilter(event.target.value)}>
                   <option value="all">{t.admin.allChapters}</option>
-                  {CHAPTERS.map((chapter) => <option key={chapter} value={chapter}>Chapter {chapter}</option>)}
+                  {chapters.map((chapter) => <option key={chapter.number} value={chapter.number}>{chapter.name}</option>)}
                 </select>
+                <button type="button" className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50" onClick={exportFilteredQuestions} disabled={!filteredQuestions.length}>
+                  <Download className="size-3.5" />{t.admin.exportJson}
+                </button>
                 <button type="button" className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-rose-200 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50" onClick={() => void deleteFilteredQuestions()} disabled={!filteredQuestions.length}>
-                  <Trash2 className="size-3.5" />{questionFilter === "all" ? t.admin.deleteAll : `${t.admin.deleteChapter} ${questionFilter}`}
+                  <Trash2 className="size-3.5" />{questionFilter === "all" ? t.admin.deleteAll : `${t.admin.deleteChapter} ${getChapterName(chapters, Number(questionFilter))}`}
                 </button>
               </div>
             </div>
@@ -1363,7 +1530,7 @@ function AdminPanel({
                   <article key={question.id} className="p-4 sm:p-5">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-500">Q{(page - 1) * 20 + index + 1} · <span className="text-sky-700">Chapter {question.chapter}</span></p>
+                        <p className="text-xs font-bold text-slate-500">Q{(page - 1) * 20 + index + 1} · <span className="text-sky-700">{getChapterName(chapters, question.chapter)}</span></p>
                         <p className="mt-2 text-sm font-semibold leading-6 text-slate-900"><MathText text={question.question} /></p>
                       </div>
                       <button type="button" aria-label="Delete question" className="grid size-9 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600" onClick={() => void deleteQuestion(question)}><Trash2 className="size-4" /></button>
@@ -1392,24 +1559,33 @@ function AdminPanel({
 
       {tab === "students" && (
         <div className={`${cardClass} overflow-hidden`}>
-          <div className="grid gap-3 border-b border-slate-100 p-4 sm:grid-cols-2 sm:px-5">
+          <div className="grid gap-3 border-b border-slate-100 p-4 sm:grid-cols-2 sm:px-5 lg:grid-cols-[1fr_1fr_auto]">
             <select aria-label={t.admin.allBatches} className={`${inputClass} appearance-none`} value={studentBatchFilter} onChange={(event) => setStudentBatchFilter(event.target.value)}>
               <option value="all">{t.admin.allBatches}</option>
               {batches.map((batch) => <option key={batch.id} value={batch.id}>{batch.name}</option>)}
             </select>
             <select aria-label="Filter by chapter attempts" className={`${inputClass} appearance-none`} value={studentChapterFilter} onChange={(event) => setStudentChapterFilter(event.target.value)}>
               <option value="all">{t.admin.allChapters}</option>
-              {CHAPTERS.map((chapter) => <option key={chapter} value={chapter}>Chapter {chapter} attempts</option>)}
+              {chapters.map((chapter) => <option key={chapter.number} value={chapter.number}>{chapter.name} attempts</option>)}
             </select>
+            <label className="flex min-h-11 items-center gap-2 whitespace-nowrap px-1 text-sm font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={uniqueStudentsOnly}
+                onChange={(event) => setUniqueStudentsOnly(event.target.checked)}
+                className="size-4 accent-sky-600"
+              />
+              {t.admin.uniqueStudents}
+            </label>
           </div>
           {busy ? <p className="p-8 text-center text-sm text-slate-500"><LoaderCircle className="mr-2 inline size-4 animate-spin" />{t.common.loading}</p>
-            : students.length === 0 ? <p className="p-8 text-center text-sm text-slate-500">{t.admin.noStudents}</p>
+            : displayedStudents.length === 0 ? <p className="p-8 text-center text-sm text-slate-500">{students.length === 0 ? t.admin.noStudents : t.admin.noUniqueStudents}</p>
               : <>
                 <div className="hidden overflow-x-auto md:block">
                   <table className="w-full min-w-[850px] text-left text-sm">
-                    <thead className="bg-slate-50 text-xs font-semibold text-slate-500"><tr>{["Name", "Phone", "College", "Roll", "Batch", t.admin.attempts, t.admin.bestScore].map((heading) => <th key={heading} className="px-4 py-3">{heading}</th>)}</tr></thead>
+                    <thead className="bg-slate-50 text-xs font-semibold text-slate-500"><tr>{["Name", "Phone", "College", "Roll", "Batch", t.admin.attempts, t.admin.bestScore, t.admin.lastTest, ""].map((heading, index) => <th key={`${heading}-${index}`} className="px-4 py-3">{heading}</th>)}</tr></thead>
                     <tbody className="divide-y divide-slate-100">
-                      {students.map((student) => <tr key={student.id}>
+                      {displayedStudents.map((student) => <tr key={student.id}>
                         <td className="px-4 py-3 font-semibold text-slate-900">{student.name}</td>
                         <td className="px-4 py-3 text-slate-600">{student.phone}</td>
                         <td className="px-4 py-3 text-slate-600">{student.college_name}</td>
@@ -1417,14 +1593,27 @@ function AdminPanel({
                         <td className="px-4 py-3 text-slate-600">{student.batch_name ?? "—"}</td>
                         <td className="px-4 py-3 text-center text-slate-600">{student.attempts}</td>
                         <td className="px-4 py-3 text-center font-semibold text-emerald-700">{student.best_score === null ? "—" : `${student.best_score}/${student.last_total}`}</td>
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatDateTime(student.last_attempt_at)}</td>
+                        <td className="px-4 py-2 text-right">
+                          <button
+                            type="button"
+                            aria-label={`${t.admin.deleteStudent}: ${student.name}`}
+                            title={t.admin.deleteStudent}
+                            disabled={deletingStudentId === student.id}
+                            className="grid size-9 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                            onClick={() => void deleteStudent(student)}
+                          >
+                            {deletingStudentId === student.id ? <LoaderCircle className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+                          </button>
+                        </td>
                       </tr>)}
                     </tbody>
                   </table>
                 </div>
                 <div className="space-y-3 p-4 md:hidden">
-                  {students.map((student) => <article key={student.id} className="rounded-xl border border-slate-100 bg-slate-50 p-4">
-                    <div className="flex items-start justify-between gap-3"><div><p className="font-bold text-slate-900">{student.name}</p><p className="mt-1 text-xs text-slate-500">{student.phone}</p></div><p className="text-right text-xs font-semibold text-emerald-700">{student.best_score === null ? "—" : `${student.best_score}/${student.last_total}`}<span className="block font-normal text-slate-500">{student.attempts} {t.admin.attempts}</span></p></div>
-                    <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-600"><span>{student.college_name}</span><span>{student.roll_number}</span><span>{student.batch_name ?? "—"}</span></div>
+                  {displayedStudents.map((student) => <article key={student.id} className="rounded-xl border border-slate-100 bg-slate-50 p-4">
+                    <div className="flex items-start justify-between gap-3"><div><p className="font-bold text-slate-900">{student.name}</p><p className="mt-1 text-xs text-slate-500">{student.phone}</p></div><div className="flex items-start gap-2"><p className="text-right text-xs font-semibold text-emerald-700">{student.best_score === null ? "—" : `${student.best_score}/${student.last_total}`}<span className="block font-normal text-slate-500">{student.attempts} {t.admin.attempts}</span></p><button type="button" aria-label={`${t.admin.deleteStudent}: ${student.name}`} title={t.admin.deleteStudent} disabled={deletingStudentId === student.id} className="grid size-9 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-rose-100 hover:text-rose-600 disabled:opacity-50" onClick={() => void deleteStudent(student)}>{deletingStudentId === student.id ? <LoaderCircle className="size-4 animate-spin" /> : <Trash2 className="size-4" />}</button></div></div>
+                    <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-600"><span>{student.college_name}</span><span>{student.roll_number}</span><span>{student.batch_name ?? "—"}</span><span className="col-span-2">{t.admin.lastTest}: {formatDateTime(student.last_attempt_at)}</span></div>
                   </article>)}
                 </div>
               </>}
@@ -1445,6 +1634,87 @@ function AdminPanel({
                 <span className="flex items-center gap-3 font-medium text-slate-800"><GraduationCap className="size-4 text-sky-600" />{batch.name}</span>
                 <button type="button" aria-label={`Delete ${batch.name}`} className="grid size-9 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600" onClick={() => void deleteBatch(batch)}><Trash2 className="size-4" /></button>
               </div>)}
+          </div>
+        </div>
+      )}
+
+      {tab === "chapters" && (
+        <div className={`${cardClass} p-4 sm:p-6`}>
+          <h2 className="text-lg font-bold text-slate-950">{t.admin.chaptersTitle}</h2>
+          <p className="mt-1 text-sm text-slate-600">{t.admin.chaptersDescription}</p>
+          <form className="mt-5 flex flex-col gap-2 sm:flex-row" onSubmit={(event) => void addChapter(event)}>
+            <input
+              className={inputClass}
+              placeholder={t.admin.chapterName}
+              value={newChapterName}
+              onChange={(event) => setNewChapterName(event.target.value)}
+              maxLength={120}
+              required
+            />
+            <button type="submit" className={primaryButtonClass} disabled={savingChapter || !newChapterName.trim()}>
+              {savingChapter ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
+              {savingChapter ? t.admin.creating : t.admin.add}
+            </button>
+          </form>
+          <div className="mt-5 divide-y divide-slate-100 rounded-xl border border-slate-100">
+            {chapters.length === 0 ? <p className="p-5 text-center text-sm text-slate-500">{t.admin.noChapters}</p>
+              : chapters.map((chapter) => (
+                <div key={chapter.number} className="flex items-center justify-between gap-3 px-4 py-3">
+                  {editingChapter === chapter.number ? (
+                    <form className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row" onSubmit={(event) => void renameChapter(event, chapter)}>
+                      <input
+                        className={`${inputClass} min-w-0`}
+                        aria-label={t.admin.renameChapter}
+                        value={editingChapterName}
+                        onChange={(event) => setEditingChapterName(event.target.value)}
+                        maxLength={120}
+                        required
+                        autoFocus
+                      />
+                      <div className="flex gap-2">
+                        <button type="submit" className={`${primaryButtonClass} min-h-10 px-3`} disabled={savingChapter || !editingChapterName.trim()}>
+                          {savingChapter ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
+                          {t.admin.saveChapterName}
+                        </button>
+                        <button type="button" className={`${ghostButtonClass} min-h-10 px-3`} onClick={() => setEditingChapter(null)} disabled={savingChapter}>
+                          {t.admin.cancel}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      <span className="flex min-w-0 items-center gap-3 font-medium text-slate-800">
+                        <BookOpen className="size-4 shrink-0 text-sky-600" />
+                        <span className="truncate">{chapter.name}</span>
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`${t.admin.renameChapter}: ${chapter.name}`}
+                          title={t.admin.renameChapter}
+                          className="grid size-9 place-items-center rounded-lg text-slate-400 hover:bg-sky-50 hover:text-sky-700"
+                          onClick={() => {
+                            setEditingChapter(chapter.number);
+                            setEditingChapterName(chapter.name);
+                          }}
+                        >
+                          <Pencil className="size-4" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`${t.admin.deleteChapterItem}: ${chapter.name}`}
+                          title={t.admin.deleteChapterItem}
+                          disabled={deletingChapter === chapter.number}
+                          className="grid size-9 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                          onClick={() => void deleteChapter(chapter)}
+                        >
+                          {deletingChapter === chapter.number ? <LoaderCircle className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
           </div>
         </div>
       )}

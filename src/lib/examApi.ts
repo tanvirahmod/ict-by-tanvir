@@ -3,6 +3,11 @@ export interface Batch {
   name: string;
 }
 
+export interface Chapter {
+  number: number;
+  name: string;
+}
+
 export interface Student {
   id: string;
   name: string;

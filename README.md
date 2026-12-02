@@ -41,7 +41,7 @@ The frontend is a Render **Static Site** and the Express API is a separate Rende
 
 The Blueprint in `render.yaml` can create both services instead; provide the API URL for `VITE_API_BASE_URL` and the Static Site URL for `FRONTEND_ORIGIN` when prompted.
 
-Before opening database-backed features to users, ensure [`db/schema.sql`](./db/schema.sql) has been applied to the Neon database referenced by `DATABASE_URL`. This project's migration was applied to the database in the local `.env.local`; use that same Neon connection string in Render if you want to use that database.
+Before deploying chapter management, run `npm run db:migrate` against the Neon database referenced by `DATABASE_URL`. The migration is safe to rerun: it adds the chapters table, seeds the six existing chapters, and protects chapters that are referenced by questions or quiz results from deletion. For Render, run the migration with the production database URL before deploying the updated API. The earlier schema migration was applied to the database in the local `.env.local`; use that same Neon connection string if you want to update that database.
 
 `npm start` and `npm run db:migrate` load `.env.local` when it exists for local use, but do not require that file in production. Never commit `.env.local` or put production credentials in `render.yaml`. The `VITE_API_BASE_URL` is a public URL, not a secret.
 

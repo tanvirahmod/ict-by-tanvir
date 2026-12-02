@@ -1,7 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import express from "express";
 import pg from "pg";
-import { CHAPTERS } from "../shared/chapters.mjs";
 
 const requiredEnvironment = ["DATABASE_URL", "ADMIN_ID", "ADMIN_PASSWORD", "ADMIN_SESSION_SECRET"];
 const missingEnvironment = requiredEnvironment.filter((key) => !process.env[key]);
@@ -43,7 +42,7 @@ app.use((request, response, next) => {
   response.vary("Origin");
   response.set("Access-Control-Allow-Origin", origin);
   response.set("Access-Control-Allow-Credentials", "true");
-  response.set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+  response.set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
   response.set("Access-Control-Allow-Headers", "Content-Type");
   if (request.method === "OPTIONS") {
     response.sendStatus(204);
@@ -72,13 +71,23 @@ function isUuid(value) {
 }
 
 function isChapter(value) {
-  return Number.isInteger(value) && CHAPTERS.includes(value);
+  return Number.isInteger(value) && value >= 1;
 }
 
 function readChapter(value) {
   if (value === undefined || value === null || value === "" || value === "all") return null;
   const parsed = Number(value);
   return isChapter(parsed) ? parsed : undefined;
+}
+
+async function chapterExists(chapter) {
+  if (chapter === null) return true;
+  const { rowCount } = await pool.query("SELECT 1 FROM chapters WHERE number = $1", [chapter]);
+  return Boolean(rowCount);
+}
+
+function invalidChapterMessage() {
+  return "Select a valid chapter.";
 }
 
 function cleanText(value) {
@@ -157,18 +166,23 @@ function validateQuestion(item) {
   if (!Number.isInteger(item.correct_index) || item.correct_index < 0 || item.correct_index >= item.options.length) {
     return "The correct answer must match one of the options.";
   }
-  if (!isChapter(item.chapter)) return `Chapter must be one of: ${CHAPTERS.join(", ")}.`;
+  if (!isChapter(item.chapter)) return "Chapter must be a positive number.";
   return null;
 }
 
 function parseQuestionFilter(request, response) {
   const chapter = readChapter(request.query.chapter);
   if (chapter === undefined) {
-    response.status(400).json({ error: `Chapter must be one of: ${CHAPTERS.join(", ")}.` });
+    response.status(400).json({ error: invalidChapterMessage() });
     return undefined;
   }
   return chapter;
 }
+
+app.get("/api/chapters", async (_request, response) => {
+  const { rows } = await pool.query("SELECT number, name FROM chapters ORDER BY number");
+  response.json({ chapters: rows });
+});
 
 app.get("/api/batches", async (_request, response) => {
   const { rows } = await pool.query("SELECT id, name FROM batches ORDER BY name");
@@ -207,7 +221,11 @@ app.post("/api/students", async (request, response) => {
 app.post("/api/quiz/start", async (request, response) => {
   const chapter = readChapter(request.body?.chapter);
   if (chapter === undefined) {
-    response.status(400).json({ error: `Chapter must be one of: ${CHAPTERS.join(", ")}.` });
+    response.status(400).json({ error: invalidChapterMessage() });
+    return;
+  }
+  if (!(await chapterExists(chapter))) {
+    response.status(400).json({ error: "The selected chapter is no longer available." });
     return;
   }
 
@@ -239,7 +257,11 @@ app.post("/api/quiz/submit", async (request, response) => {
     return;
   }
   if (chapter === undefined) {
-    response.status(400).json({ error: `Chapter must be one of: ${CHAPTERS.join(", ")}.` });
+    response.status(400).json({ error: invalidChapterMessage() });
+    return;
+  }
+  if (!(await chapterExists(chapter))) {
+    response.status(400).json({ error: "The selected chapter is no longer available." });
     return;
   }
   if (!Array.isArray(questionIds) || !questionIds.length || questionIds.some((id) => !isUuid(id))) {
@@ -322,20 +344,40 @@ app.get("/api/leaderboard", async (request, response) => {
     return;
   }
   if (chapter === undefined) {
-    response.status(400).json({ error: `Chapter must be one of: ${CHAPTERS.join(", ")}.` });
+    response.status(400).json({ error: invalidChapterMessage() });
+    return;
+  }
+  if (!(await chapterExists(chapter))) {
+    response.status(400).json({ error: "The selected chapter is no longer available." });
     return;
   }
 
   const { rows } = await pool.query(
-    `SELECT s.id AS student_id, s.name, s.phone,
-            MAX(a.score)::int AS best_score,
-            MAX(a.total)::int AS total,
-            COUNT(*)::int AS attempts
-     FROM students s
-     JOIN attempts a ON a.student_id = s.id
-     WHERE s.batch_id = $1 AND ($2::int IS NULL OR a.chapter = $2)
-     GROUP BY s.id, s.name, s.phone
-     ORDER BY best_score DESC, attempts ASC
+    `WITH matching_attempts AS (
+       SELECT s.id AS student_id, s.name, s.phone,
+              a.score, a.total, a.created_at,
+              COALESCE(
+                NULLIF(regexp_replace(s.phone, '[^0-9]', '', 'g'), ''),
+                lower(btrim(s.phone))
+              ) AS phone_key
+       FROM students s
+       JOIN attempts a ON a.student_id = s.id
+       WHERE s.batch_id = $1 AND ($2::int IS NULL OR a.chapter = $2)
+     ),
+     ranked_attempts AS (
+       SELECT *,
+              COUNT(*) OVER (PARTITION BY phone_key)::int AS attempts,
+              ROW_NUMBER() OVER (
+                PARTITION BY phone_key
+                ORDER BY score DESC, total DESC, created_at DESC, student_id
+              ) AS student_rank
+       FROM matching_attempts
+     )
+     SELECT student_id, name, phone, score::int AS best_score,
+            total::int AS total, attempts
+     FROM ranked_attempts
+     WHERE student_rank = 1
+     ORDER BY best_score DESC, attempts ASC, phone_key
      LIMIT 20`,
     [batchId, chapter],
   );
@@ -396,6 +438,10 @@ app.post("/api/admin/questions", requireAdmin, async (request, response) => {
     response.status(400).json({ error });
     return;
   }
+  if (!(await chapterExists(item.chapter))) {
+    response.status(400).json({ error: "Select an existing chapter." });
+    return;
+  }
   const { rows } = await pool.query(
     `INSERT INTO questions (question, options, correct_index, chapter)
      VALUES ($1, $2::jsonb, $3, $4)
@@ -424,6 +470,15 @@ app.post("/api/admin/questions/import", requireAdmin, async (request, response) 
       response.status(400).json({ error });
       return;
     }
+  }
+  const chapterNumbers = [...new Set(items.map((item) => item.chapter))];
+  const { rows: availableChapters } = await pool.query(
+    "SELECT number FROM chapters WHERE number = ANY($1::int[])",
+    [chapterNumbers],
+  );
+  if (availableChapters.length !== chapterNumbers.length) {
+    response.status(400).json({ error: "One or more questions use a chapter that does not exist." });
+    return;
   }
 
   const values = [];
@@ -476,19 +531,24 @@ app.get("/api/admin/students", requireAdmin, async (request, response) => {
     return;
   }
   if (chapter === undefined) {
-    response.status(400).json({ error: `Chapter must be one of: ${CHAPTERS.join(", ")}.` });
+    response.status(400).json({ error: invalidChapterMessage() });
+    return;
+  }
+  if (!(await chapterExists(chapter))) {
+    response.status(400).json({ error: "The selected chapter is no longer available." });
     return;
   }
 
   const { rows } = await pool.query(
     `SELECT s.id, s.name, s.phone, s.college_name, s.roll_number, s.batch_id,
             b.name AS batch_name, COUNT(a.id)::int AS attempts,
-            MAX(a.score)::int AS best_score, latest.total AS last_total
+           MAX(a.score)::int AS best_score, latest.total AS last_total,
+           latest.created_at AS last_attempt_at
      FROM students s
      LEFT JOIN batches b ON b.id = s.batch_id
      LEFT JOIN attempts a ON a.student_id = s.id AND ($2::int IS NULL OR a.chapter = $2)
      LEFT JOIN LATERAL (
-       SELECT attempt.total
+       SELECT attempt.total, attempt.created_at
        FROM attempts attempt
        WHERE attempt.student_id = s.id AND ($2::int IS NULL OR attempt.chapter = $2)
        ORDER BY attempt.created_at DESC
@@ -499,11 +559,110 @@ app.get("/api/admin/students", requireAdmin, async (request, response) => {
          SELECT 1 FROM attempts filtered
          WHERE filtered.student_id = s.id AND filtered.chapter = $2
        ))
-     GROUP BY s.id, b.name, latest.total
+     GROUP BY s.id, b.name, latest.total, latest.created_at
      ORDER BY s.created_at DESC`,
     [batchId, chapter],
   );
   response.json({ students: rows });
+});
+
+app.delete("/api/admin/students/:id", requireAdmin, async (request, response) => {
+  if (!isUuid(request.params.id)) {
+    response.status(400).json({ error: "Invalid student ID." });
+    return;
+  }
+  const { rowCount } = await pool.query("DELETE FROM students WHERE id = $1", [request.params.id]);
+  if (!rowCount) {
+    response.status(404).json({ error: "Student not found." });
+    return;
+  }
+  response.json({ deleted: rowCount });
+});
+
+app.post("/api/admin/chapters", requireAdmin, async (request, response) => {
+  const name = cleanText(request.body?.name);
+  if (!name || name.length > 120) {
+    response.status(400).json({ error: "Chapter name must be between 1 and 120 characters." });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('ict-logic-gate-chapter-create'))");
+    const { rows: numberRows } = await client.query(
+      "SELECT COALESCE(MAX(number), 0) + 1 AS number FROM chapters",
+    );
+    const { rows } = await client.query(
+      "INSERT INTO chapters (number, name) VALUES ($1, $2) RETURNING number, name",
+      [numberRows[0].number, name],
+    );
+    await client.query("COMMIT");
+    response.status(201).json({ chapter: rows[0] });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    if (error.code === "23505") {
+      response.status(409).json({ error: "A chapter with this name already exists." });
+      return;
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+});
+
+app.put("/api/admin/chapters/:number", requireAdmin, async (request, response) => {
+  const number = Number(request.params.number);
+  const name = cleanText(request.body?.name);
+  if (!isChapter(number)) {
+    response.status(400).json({ error: "Invalid chapter number." });
+    return;
+  }
+  if (!name || name.length > 120) {
+    response.status(400).json({ error: "Chapter name must be between 1 and 120 characters." });
+    return;
+  }
+
+  try {
+    const { rows } = await pool.query(
+      "UPDATE chapters SET name = $2 WHERE number = $1 RETURNING number, name",
+      [number, name],
+    );
+    if (!rows[0]) {
+      response.status(404).json({ error: "Chapter not found." });
+      return;
+    }
+    response.json({ chapter: rows[0] });
+  } catch (error) {
+    if (error.code === "23505") {
+      response.status(409).json({ error: "A chapter with this name already exists." });
+      return;
+    }
+    throw error;
+  }
+});
+
+app.delete("/api/admin/chapters/:number", requireAdmin, async (request, response) => {
+  const number = Number(request.params.number);
+  if (!isChapter(number)) {
+    response.status(400).json({ error: "Invalid chapter number." });
+    return;
+  }
+
+  try {
+    const { rowCount } = await pool.query("DELETE FROM chapters WHERE number = $1", [number]);
+    if (!rowCount) {
+      response.status(404).json({ error: "Chapter not found." });
+      return;
+    }
+    response.json({ deleted: rowCount });
+  } catch (error) {
+    if (error.code === "23503") {
+      response.status(409).json({ error: "This chapter has questions or quiz results and cannot be deleted." });
+      return;
+    }
+    throw error;
+  }
 });
 
 app.get("/api/admin/batches", requireAdmin, async (_request, response) => {

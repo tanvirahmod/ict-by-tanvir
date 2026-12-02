@@ -1,3 +1,25 @@
+CREATE TABLE IF NOT EXISTS chapters (
+  number int PRIMARY KEY CHECK (number >= 1),
+  name text NOT NULL UNIQUE CHECK (length(trim(name)) BETWEEN 1 AND 120),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+INSERT INTO chapters (number, name)
+SELECT defaults.number, defaults.name
+FROM (VALUES
+  (1, 'Chapter 1'),
+  (2, 'Chapter 2'),
+  (3, 'Chapter 3'),
+  (4, 'Chapter 4'),
+  (5, 'Chapter 5'),
+  (6, 'Chapter 6')
+) AS defaults(number, name)
+WHERE NOT EXISTS (
+  SELECT 1 FROM chapters existing
+  WHERE existing.number = defaults.number OR existing.name = defaults.name
+)
+ON CONFLICT DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS batches (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   name text NOT NULL UNIQUE,
@@ -40,3 +62,25 @@ CREATE TABLE IF NOT EXISTS attempts (
 CREATE INDEX IF NOT EXISTS idx_attempts_student ON attempts(student_id);
 CREATE INDEX IF NOT EXISTS idx_attempts_chapter ON attempts(chapter);
 CREATE INDEX IF NOT EXISTS idx_attempts_score ON attempts(score DESC);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'questions_chapter_fk'
+      AND conrelid = 'public.questions'::regclass
+  ) THEN
+    ALTER TABLE questions
+      ADD CONSTRAINT questions_chapter_fk
+      FOREIGN KEY (chapter) REFERENCES chapters(number) ON DELETE RESTRICT;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'attempts_chapter_fk'
+      AND conrelid = 'public.attempts'::regclass
+  ) THEN
+    ALTER TABLE attempts
+      ADD CONSTRAINT attempts_chapter_fk
+      FOREIGN KEY (chapter) REFERENCES chapters(number) ON DELETE RESTRICT;
+  END IF;
+END $$;
