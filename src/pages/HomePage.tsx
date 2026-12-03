@@ -3,21 +3,28 @@ import {
   Accessibility,
   ArrowDown,
   ArrowDownRight,
+  ArrowRight,
   ArrowUpRight,
+  BookOpen,
   CheckCircle2,
+  Clock3,
   Code2,
   Database,
   Gauge,
   GitBranch,
   Layers,
+  LoaderCircle,
   Mail,
   Menu,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
+  Trophy,
   X,
   Zap,
 } from "lucide-react";
 import { Link } from "../lib/router";
+import { apiRequest, type Chapter } from "../lib/examApi";
 import { site } from "../site";
 
 const NAV_LINKS = [
@@ -305,13 +312,129 @@ function Hero() {
           <span><strong>Curious by default.</strong><small>Always building something.</small></span>
           <Sparkles aria-hidden="true" />
         </div>
-        <span className="home-hero-index" aria-hidden="true">01 / 04</span>
+        <span className="home-hero-index" aria-hidden="true">01 / 05</span>
       </div>
 
       <a className="home-scroll-cue" href="#work">
         <span>Scroll to explore</span><ArrowDown aria-hidden="true" />
       </a>
       <span className="home-hero-decoration" aria-hidden="true">{"{ }"}</span>
+    </section>
+  );
+}
+
+function HomeMCQSection() {
+  const [chapters, setChapters] = useState<Chapter[]>([]);
+  const [chaptersLoading, setChaptersLoading] = useState(true);
+  const [chaptersError, setChaptersError] = useState("");
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setChaptersLoading(true);
+    setChaptersError("");
+
+    void apiRequest<{ chapters: Chapter[] }>("/api/chapters")
+      .then((result) => {
+        if (active) setChapters(result.chapters);
+      })
+      .catch((error: unknown) => {
+        if (active) setChaptersError(error instanceof Error ? error.message : "Unable to load topics.");
+      })
+      .finally(() => {
+        if (active) setChaptersLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [retry]);
+
+  return (
+    <section className="home-section home-mcq" aria-label="ICT multiple-choice practice">
+      <div className="home-container">
+        <SectionHeading
+          index="02"
+          label="Put your knowledge to the test"
+          title={<>Practice ICT.<br /><em>One question at a time.</em></>}
+          description="Chapter-wise multiple-choice practice with a timer, instant results, and answer review."
+        />
+
+        <div className="home-mcq-layout">
+          <Reveal>
+            <article className="home-mcq-promo">
+              <div aria-hidden="true" className="home-mcq-orbit"><span>0</span><span>1</span><i /></div>
+              <div className="home-mcq-promo-content">
+                <p className="home-mcq-kicker"><BookOpen aria-hidden="true" /> ICT · MCQ PRACTICE</p>
+                <h3>Ready to<br /><em>test your logic?</em></h3>
+                <p className="home-mcq-promo-description">
+                  Take a focused quiz, see your score right away, and learn from every answer.
+                </p>
+                <div className="home-mcq-stats">
+                  <span><Clock3 aria-hidden="true" /><b>25 min</b><small>per test</small></span>
+                  <span><Trophy aria-hidden="true" /><b>Live</b><small>batch scores</small></span>
+                </div>
+                <Link to="/test" className="home-mcq-start">
+                  Start a practice test <ArrowRight aria-hidden="true" />
+                </Link>
+              </div>
+              <span className="home-mcq-promo-index" aria-hidden="true">ICT / 02</span>
+            </article>
+          </Reveal>
+
+          <Reveal delay={90}>
+            <div className="home-mcq-topics">
+              <div className="home-mcq-topics-header">
+                <div>
+                  <p className="home-mcq-kicker">THE QUESTION BANK</p>
+                  <h3>Explore the topics</h3>
+                </div>
+                <span className="home-mcq-topic-count">
+                  {chaptersLoading ? <LoaderCircle aria-label="Loading topics" /> : `${chapters.length} ${chapters.length === 1 ? "topic" : "topics"}`}
+                </span>
+              </div>
+
+              {chaptersLoading ? (
+                <p className="home-mcq-topic-message"><LoaderCircle aria-hidden="true" /> Loading chapter topics…</p>
+              ) : chaptersError ? (
+                <div className="home-mcq-topic-message home-mcq-topic-error" role="status">
+                  <span>{chaptersError}</span>
+                  <button type="button" onClick={() => setRetry((current) => current + 1)}>
+                    <RefreshCw aria-hidden="true" /> Try again
+                  </button>
+                </div>
+              ) : chapters.length === 0 ? (
+                <p className="home-mcq-topic-message">New ICT topics are on the way.</p>
+              ) : (
+                <div
+                  className="home-mcq-topic-window"
+                  role="region"
+                  aria-label="Available ICT topics"
+                  tabIndex={0}
+                >
+                  <div className={`home-mcq-topic-track${chapters.length > 2 ? " is-moving" : ""}`}>
+                    {[false, ...(chapters.length > 2 ? [true] : [])].map((duplicate) => (
+                      <ul
+                        key={duplicate ? "duplicate" : "topics"}
+                        className="home-mcq-topic-list"
+                        aria-hidden={duplicate || undefined}
+                      >
+                        {chapters.map((chapter) => (
+                          <li key={chapter.number}>
+                            <span className="home-mcq-topic-number">{String(chapter.number).padStart(2, "0")}</span>
+                            <span>{chapter.name}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <p className="home-mcq-topic-foot"><span /> TOPICS UPDATED FROM THE QUESTION DATABASE</p>
+            </div>
+          </Reveal>
+        </div>
+      </div>
     </section>
   );
 }
@@ -421,10 +544,12 @@ export default function HomePage() {
           </div>
         </section>
 
+        <HomeMCQSection />
+
         <section id="about" className="home-about">
           <div className="home-container">
             <SectionHeading
-              index="02"
+              index="03"
               label="A little about me"
               title={<>Engineer&apos;s brain.<br /><em>Editor&apos;s eye.</em></>}
               description="I like making things feel simple on the surface — and making sure the details underneath are just as considered."
@@ -475,7 +600,7 @@ export default function HomePage() {
         <section id="toolbox" className="home-section home-toolbox">
           <div className="home-container">
             <SectionHeading
-              index="03"
+              index="04"
               label="My everyday toolkit"
               title={<>Good tools.<br /><em>Better outcomes.</em></>}
               description="A practical stack, chosen for speed and longevity — not novelty. The right tool is the one that gets out of the way."
